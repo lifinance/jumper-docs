@@ -87,7 +87,7 @@
       },
       {
         "tab": "Resources",
-        "groups": [
+        "pages": [
           {
             "group": "Analytics & Learning",
             "pages": [
@@ -117,6 +117,7 @@
               "resources/smart-contracts"
             ]
           },
+          "jump-crypto-asset-white-paper",
           {
             "group": "Community",
             "pages": [
