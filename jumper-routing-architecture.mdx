@@ -1,9 +1,13 @@
 ---
 title: "Jumper Routing Architecture"
+icon:
+  name: "bridge-suspension"
+  style: "regular"
+  library: "fontawesome"
 ---
 
 <Info>
-  **TL;DR.** Jumper's apps call the **Jumper backend**, which exposes the same API shape as LI.FI and runs every request through a **pipeline**. That pipeline asks LI.FI _and_ about 20 direct integrations for routes at the same time, ranks them together, and sends each later step to whichever source produced the chosen route. To the user it's one route list. Behind it are several liquidity sources.
+  **TL;DR.** Jumper's apps call the **Jumper backend**, which runs every request through a **pipeline**. That pipeline asks about 20 direct integrations (incl. [LI.FI](https://LI.FI)) for routes at the same time, ranks them together, and sends each later step to whichever source produced the chosen route. To the user it's one route list. Behind it are several liquidity sources.
 </Info>
 
 ## 1. Big picture
@@ -23,11 +27,11 @@ flowchart LR
   </Card>
 
   <Card title="Backend (NestJS)" icon="server">
-    `/pipeline/*` accepts the same API as LI.FI (`advanced/routes`, `advanced/stepTransaction`, `status`, `chains`, `tokens`, `tools`). Routes can also be streamed as server-sent events (SSE), so each source shows up as soon as it answers.
+    `/pipeline/*` (`advanced/routes`, `advanced/stepTransaction`, `status`, `chains`, `tokens`, `tools`). Routes can also be streamed as server-sent events (SSE), so each source shows up as soon as it answers.
   </Card>
 
   <Card title="Pipeline" icon="diagram-project">
-    An ordered chain of services. Each one can change the request, call `next()`, then enrich or replace the response. LI.FI is the last step of the chain, so anything a direct integration doesn't handle falls through to LI.FI.
+    An ordered chain of services. Each one can change the request, call `next()`, then enrich or replace the response. 
   </Card>
 </CardGroup>
 
@@ -37,17 +41,17 @@ flowchart LR
   <Step title="Discovery" icon="magnifying-glass">
     **Endpoint:** `/advanced/routes`
 
-    The request is sent to LI.FI and to every direct integration that is enabled for that chain pair (allowlist) and above its minimum size. Results are merged, simulated, filtered (USD sanity) and ranked by **BestDeal**, which also adds the "best" and "fastest" tags. With streaming, each source sends its routes as soon as they're ready.
+    The request is sent to every direct integration that is enabled for that chain pair (allowlist) and above its minimum size. Results are merged, simulated, filtered (USD sanity) and ranked by **BestDeal**, which also adds the "best" and "fastest" tags. With streaming, each source sends its routes as soon as they're ready.
   </Step>
   <Step title="Execution" icon="play">
     **Endpoint:** `/advanced/stepTransaction`
 
-    The **tool key** on the step (`cowswap`, `uniswap`, `relay`, ...) decides who owns it. The matching integration builds the calldata or the signed order. LI.FI tools fall through to LI.FI.
+    The **tool key** on the step (`cowswap`, `uniswap`, `relay`, ...) decides who owns it. The matching integration builds the calldata or the signed order. 
   </Step>
   <Step title="Tracking" icon="location-dot">
     **Endpoint:** `/status`
 
-    Same ownership rule. Direct integrations read the provider's API or the chain itself (e.g. Fynd has no status API, so it reads wallet balance changes). LI.FI routes use LI.FI `/status`. Each poll also triggers tx scanning, notifications, internal transfer records and portfolio updates.
+    Same ownership rule. Direct integrations read the provider's API or the chain itself (e.g. Fynd has no status API, so it reads wallet balance changes). Each poll also triggers tx scanning, notifications, internal transfer records and portfolio updates.
   </Step>
 </Steps>
 
@@ -57,13 +61,15 @@ flowchart LR
 
 ## 3. Liquidity sources
 
+Every source is a pipeline service identified by a tool key, and all of them are queried in parallel and ranked together. LI.FI is one of these sources. It is the widest one, not a privileged layer.
+
 ### 3.1 LI.FI
 
-LI.FI covers most chains and long-tail pairs. Jumper narrows it down with the allowlist: **~66 chains, ~40 bridges** (Across, Stargate, Mayan, Relay depository, CCTP, NEAR Intents, ...) and **~45 exchanges** (1inch, KyberSwap, OKX, Jupiter, OpenOcean, Sushi, ...). LI.FI routes carry Jumper's integrator fee, which LI.FI collects.
+LI.FI is our broadest-coverage source: **~66 chains, ~40 bridges** (Across, Stargate, Mayan, Relay depository, CCTP, NEAR Intents, ...) and **~45 exchanges** (1inch, KyberSwap, OKX, Jupiter, OpenOcean, Sushi, ...). Like every other source, it is called with the same request, simulated, and ranked by BestDeal.
 
-### 3.2 Direct integrations
+### 3.2 Other direct integrations
 
-We call these providers ourselves, for better prices, MEV protection, order types or chains that LI.FI doesn't cover. Each one is a pipeline service identified by its tool key. Fees are in bps (default / stable / volatile). The minimum is the smallest trade size in USD the source is offered for. Figures are from the production allowlist on Dec 4.
+Alongside LI.FI, we call these providers ourselves, for better prices, MEV protection, order types or chains that LI.FI doesn't cover. The minimum is the smallest trade size in USD. Figures are from the production allowlist on Dec 4.
 
 | Category | Source (tool key) | Chains |
 | --- | --- | --- |
@@ -80,7 +86,7 @@ We call these providers ourselves, for better prices, MEV protection, order type
 |  | Pathfinder (`pathfinder`) | 60 |
 | **Earn** | Earn (`earn`) | 6 |
 | **Perps venues** | Lighter (`lighterWithdraw`, `lighterRhDeposit`), Ondo (`ondoPerps`) | 4 |
-| **Private swaps** (`/private/*` only) | Houdini (`houdini`), SilentSwap (`silentswap`) | 17 |
+| **Private swaps** (`/private/*` only) | Houdini (`houdini`) | 17 |
 
 <Note>
   Composer-based routes charge 0 at the Jumper layer because each swap leg already carries Jumper's LI.FI integrator fee.
