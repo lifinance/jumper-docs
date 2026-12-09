@@ -6,32 +6,32 @@ icon:
   library: "fontawesome"
 ---
 
-<Info>
-  **TL;DR.** Jumper's apps call the **Jumper backend**, which runs every request through a **pipeline**. That pipeline asks about 20 direct integrations (incl. [LI.FI](https://LI.FI)) for routes at the same time, ranks them together, and sends each later step to whichever source produced the chosen route. To the user it's one route list. Behind it are several liquidity sources.
-</Info>
+<Note>
+  **TL;DR.** Jumper's apps call the **Jumper backend**, which runs every request through a **pipeline**. That pipeline asks about 20 direct integrations (incl. LI.FI) for routes at the same time, ranks them together, and sends each later step to whichever source produced the chosen route. To the user it's one route list. Behind it are several liquidity sources.
+</Note>
 
 ## 1. Big picture
 
 ```mermaid
 flowchart LR
-  FE["Jumper apps<br/>jumper-exchange, widget, SDK"] --> BE["Jumper backend<br/>/pipeline/*"]
+  FE["Jumper apps<br/>jumper-exchange, Jumper widget"] --> BE["Jumper backend<br/>/pipeline/*"]
   BE --> CS["Cross-cutting services<br/>sanctions, allowlist, simulation, ranking"]
   CS --> D["Direct integrations<br/>CowSwap, Uniswap, Velora, Relay, Fynd, NAOS, ..."]
   CS --> L["LI.FI API (li.quest)<br/>~40 bridges, ~45 DEX / aggregators"]
-  AL[("jumper-allowlist<br/>chains, tools, fees, minimums")] -.-> CS
+  AL[("jumper-allowlist<br/>chains, tools, minimums")] -.-> CS
 ```
 
 <CardGroup cols={3}>
   <Card title="Frontends" icon="browser">
-    jumper-exchange and our widget fork use the LI.FI SDK, pointed at the Jumper backend (`/pipeline/*`) instead of `li.quest`.
+    jumper-exchange and our own Jumper widget call the Jumper backend (`/pipeline/*`).
   </Card>
 
   <Card title="Backend (NestJS)" icon="server">
-    `/pipeline/*` (`advanced/routes`, `advanced/stepTransaction`, `status`, `chains`, `tokens`, `tools`). Routes can also be streamed as server-sent events (SSE), so each source shows up as soon as it answers.
+    `/pipeline/*` (`advanced/routes`, `advanced/stepTransaction`, `status`, `chains`, `tokens`, `tools`). Routes can also be streamed as server-sent events (SSE), so each source shows up as soon as it answers.
   </Card>
 
   <Card title="Pipeline" icon="diagram-project">
-    An ordered chain of services. Each one can change the request, call `next()`, then enrich or replace the response. 
+    An ordered chain of services. Each one can change the request, call `next()`, then enrich or replace the response.
   </Card>
 </CardGroup>
 
@@ -46,7 +46,7 @@ flowchart LR
   <Step title="Execution" icon="play">
     **Endpoint:** `/advanced/stepTransaction`
 
-    The **tool key** on the step (`cowswap`, `uniswap`, `relay`, ...) decides who owns it. The matching integration builds the calldata or the signed order. 
+    The **tool key** on the step (`cowswap`, `uniswap`, `relay`, ...) decides who owns it. The matching integration builds the calldata or the signed order.
   </Step>
   <Step title="Tracking" icon="location-dot">
     **Endpoint:** `/status`
@@ -56,12 +56,12 @@ flowchart LR
 </Steps>
 
 <Note>
-  Polling is driven by the client (the SDK polls every ~5s). The backend has no long-lived watcher of its own for market swaps. Limit orders are the exception: a scanner job follows them.
+  Polling is driven by the client (every ~5s). The backend has no long-lived watcher of its own for market swaps. Limit orders are the exception: a scanner job follows them.
 </Note>
 
 ## 3. Liquidity sources
 
-Every source is a pipeline service identified by a tool key, and all of them are queried in parallel and ranked together. LI.FI is one of these sources. It is the widest one, not a privileged layer.
+Every source is a pipeline service identified by a tool key, and all of them are queried in parallel and ranked together. LI.FI is one of these sources.
 
 ### 3.1 LI.FI
 
@@ -69,7 +69,7 @@ LI.FI is our broadest-coverage source: **~66 chains, ~40 bridges** (Across, Star
 
 ### 3.2 Other direct integrations
 
-Alongside LI.FI, we call these providers ourselves, for better prices, MEV protection, order types or chains that LI.FI doesn't cover. The minimum is the smallest trade size in USD. Figures are from the production allowlist on Dec 4.
+Alongside LI.FI, we call these providers ourselves, for better prices, MEV protection, order types or chains that LI.FI doesn't cover. Figures are from the production allowlist on Dec 4.
 
 | Category | Source (tool key) | Chains |
 | --- | --- | --- |
@@ -88,16 +88,12 @@ Alongside LI.FI, we call these providers ourselves, for better prices, MEV prote
 | **Perps venues** | Lighter (`lighterWithdraw`, `lighterRhDeposit`), Ondo (`ondoPerps`) | 4 |
 | **Private swaps** (`/private/*` only) | Houdini (`houdini`) | 17 |
 
-<Note>
-  Composer-based routes charge 0 at the Jumper layer because each swap leg already carries Jumper's LI.FI integrator fee.
-</Note>
-
 ### 3.3 Advanced orders (separate endpoints)
 
 These don't go through the market-route flow. They have their own endpoints (`/limit-order`, `/twap/v1`) built from the same adapters.
 
-- **Limit orders:** CoW Swap, 1inch, Velora (EVM) and Titan (Solana). 10 bps by default, 3 bps on stable and volatile pairs.
-- **TWAP:** CoW Swap and Velora. Same fees.
+- **Limit orders:** CoW Swap, 1inch, Velora (EVM) and Titan (Solana).
+- **TWAP:** CoW Swap and Velora.
 - A scanner job follows open orders until they fill or expire, so status doesn't depend on the client polling.
 
 ## 4. Control plane: jumper-allowlist
@@ -115,10 +111,6 @@ One YAML file per environment controls what's live, with no backend deploy neede
 
   <Accordion title="minimumUsd" icon="arrow-down-wide-short">
     The smallest order size per source (CoW Swap and Fusion need large orders to win).
-  </Accordion>
-
-  <Accordion title="fees" icon="percent">
-    Resolved per tool, then per tier (stable / volatile / exotic), then the tool's default, then the global default (5 bps), plus the fee recipient. The `DISABLE_CUSTOM_FEE_PROVIDER` env variable turns custom fees off everywhere at once.
   </Accordion>
 </AccordionGroup>
 
