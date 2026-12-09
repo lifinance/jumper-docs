@@ -101,7 +101,8 @@
               "resources/supported-chains",
               "resources/bitcoin-providers",
               "resources/solana-providers",
-              "resources/evm-providers"
+              "resources/evm-providers",
+              "jumper-routing-architecture"
             ]
           },
           {
@@ -113,7 +114,6 @@
           {
             "group": "Security",
             "pages": [
-              "resources/audits",
               "resources/smart-contracts"
             ]
           },

@@ -1,0 +1,135 @@
+---
+title: "Jumper Routing Architecture"
+---
+
+<Info>
+  **TL;DR.** Jumper's apps call the **Jumper backend**, which exposes the same API shape as LI.FI and runs every request through a **pipeline**. That pipeline asks LI.FI _and_ about 20 direct integrations for routes at the same time, ranks them together, and sends each later step to whichever source produced the chosen route. To the user it's one route list. Behind it are several liquidity sources.
+</Info>
+
+## 1. Big picture
+
+```mermaid
+flowchart LR
+  FE["Jumper apps<br/>jumper-exchange, widget, SDK"] --> BE["Jumper backend<br/>/pipeline/*"]
+  BE --> CS["Cross-cutting services<br/>sanctions, allowlist, simulation, ranking"]
+  CS --> D["Direct integrations<br/>CowSwap, Uniswap, Velora, Relay, Fynd, NAOS, ..."]
+  CS --> L["LI.FI API (li.quest)<br/>~40 bridges, ~45 DEX / aggregators"]
+  AL[("jumper-allowlist<br/>chains, tools, fees, minimums")] -.-> CS
+```
+
+<CardGroup cols={3}>
+  <Card title="Frontends" icon="browser">
+    jumper-exchange and our widget fork use the LI.FI SDK, pointed at the Jumper backend (`/pipeline/*`) instead of `li.quest`.
+  </Card>
+
+  <Card title="Backend (NestJS)" icon="server">
+    `/pipeline/*` accepts the same API as LI.FI (`advanced/routes`, `advanced/stepTransaction`, `status`, `chains`, `tokens`, `tools`). Routes can also be streamed as server-sent events (SSE), so each source shows up as soon as it answers.
+  </Card>
+
+  <Card title="Pipeline" icon="diagram-project">
+    An ordered chain of services. Each one can change the request, call `next()`, then enrich or replace the response. LI.FI is the last step of the chain, so anything a direct integration doesn't handle falls through to LI.FI.
+  </Card>
+</CardGroup>
+
+## 2. Lifecycle of a swap
+
+<Steps>
+  <Step title="Discovery" icon="magnifying-glass">
+    **Endpoint:** `/advanced/routes`
+
+    The request is sent to LI.FI and to every direct integration that is enabled for that chain pair (allowlist) and above its minimum size. Results are merged, simulated, filtered (USD sanity) and ranked by **BestDeal**, which also adds the "best" and "fastest" tags. With streaming, each source sends its routes as soon as they're ready.
+  </Step>
+  <Step title="Execution" icon="play">
+    **Endpoint:** `/advanced/stepTransaction`
+
+    The **tool key** on the step (`cowswap`, `uniswap`, `relay`, ...) decides who owns it. The matching integration builds the calldata or the signed order. LI.FI tools fall through to LI.FI.
+  </Step>
+  <Step title="Tracking" icon="location-dot">
+    **Endpoint:** `/status`
+
+    Same ownership rule. Direct integrations read the provider's API or the chain itself (e.g. Fynd has no status API, so it reads wallet balance changes). LI.FI routes use LI.FI `/status`. Each poll also triggers tx scanning, notifications, internal transfer records and portfolio updates.
+  </Step>
+</Steps>
+
+<Note>
+  Polling is driven by the client (the SDK polls every ~5s). The backend has no long-lived watcher of its own for market swaps. Limit orders are the exception: a scanner job follows them.
+</Note>
+
+## 3. Liquidity sources
+
+### 3.1 LI.FI
+
+LI.FI covers most chains and long-tail pairs. Jumper narrows it down with the allowlist: **~66 chains, ~40 bridges** (Across, Stargate, Mayan, Relay depository, CCTP, NEAR Intents, ...) and **~45 exchanges** (1inch, KyberSwap, OKX, Jupiter, OpenOcean, Sushi, ...). LI.FI routes carry Jumper's integrator fee, which LI.FI collects.
+
+### 3.2 Direct integrations
+
+We call these providers ourselves, for better prices, MEV protection, order types or chains that LI.FI doesn't cover. Each one is a pipeline service identified by its tool key. Fees are in bps (default / stable / volatile). The minimum is the smallest trade size in USD the source is offered for. Figures are from the production allowlist on Dec 4.
+
+| Category | Source (tool key) | Chains |
+| --- | --- | --- |
+| **Intent / MEV-protected swaps** | CoW Swap (`cowswap`, `cowswap-fast`) | 11 |
+|  | Velora Delta (`velora-delta`) | 10 |
+|  | 1inch Fusion (`oneinch-fusion`) | 12 |
+| **DEX / solvers** | Uniswap Trading API (`uniswap`) | 20 |
+|  | Fynd (`fynd`) | 10 |
+|  | NAOS (`naos`) | 20 |
+| **Bridge** | Relay direct (`relay`) | 42 |
+| **Composed routes** (one tx) | LI.FI Composer (`lifi-composer`) | 25 |
+|  | Jumper Flow / Split (`jumper-flow`) | 25 |
+|  | Multi-swap (`jmp-compose`) | 25 |
+|  | Pathfinder (`pathfinder`) | 60 |
+| **Earn** | Earn (`earn`) | 6 |
+| **Perps venues** | Lighter (`lighterWithdraw`, `lighterRhDeposit`), Ondo (`ondoPerps`) | 4 |
+| **Private swaps** (`/private/*` only) | Houdini (`houdini`), SilentSwap (`silentswap`) | 17 |
+
+<Note>
+  Composer-based routes charge 0 at the Jumper layer because each swap leg already carries Jumper's LI.FI integrator fee.
+</Note>
+
+### 3.3 Advanced orders (separate endpoints)
+
+These don't go through the market-route flow. They have their own endpoints (`/limit-order`, `/twap/v1`) built from the same adapters.
+
+- **Limit orders:** CoW Swap, 1inch, Velora (EVM) and Titan (Solana). 10 bps by default, 3 bps on stable and volatile pairs.
+- **TWAP:** CoW Swap and Velora. Same fees.
+- A scanner job follows open orders until they fill or expire, so status doesn't depend on the client polling.
+
+## 4. Control plane: jumper-allowlist
+
+One YAML file per environment controls what's live, with no backend deploy needed.
+
+<AccordionGroup>
+  <Accordion title="allowedChains, allowedBridges, allowedExchanges" icon="link">
+    Which LI.FI tools can be used, per chain.
+  </Accordion>
+
+  <Accordion title="customBridges, customExchanges" icon="plug">
+    Which direct integrations are on, per chain. **Default deny:** a direct integration that isn't listed is off everywhere.
+  </Accordion>
+
+  <Accordion title="minimumUsd" icon="arrow-down-wide-short">
+    The smallest order size per source (CoW Swap and Fusion need large orders to win).
+  </Accordion>
+
+  <Accordion title="fees" icon="percent">
+    Resolved per tool, then per tier (stable / volatile / exotic), then the tool's default, then the global default (5 bps), plus the fee recipient. The `DISABLE_CUSTOM_FEE_PROVIDER` env variable turns custom fees off everywhere at once.
+  </Accordion>
+</AccordionGroup>
+
+## 5. Cross-cutting services
+
+Applied to every source.
+
+<CardGroup cols={3}>
+  <Card title="Safety" icon="shield-halved">
+    ZeroShadow sanctions screening runs before any provider quotes or builds calldata. Wallet access control and approval-reset handling also apply here.
+  </Card>
+
+  <Card title="Quality" icon="gauge-high">
+    Quote simulation (net received amount after gas), price re-basing, filtering of routes with abnormal USD values, and BestDeal ranking. LI.FI and direct routes are compared on the same basis.
+  </Card>
+
+  <Card title="Post-trade" icon="receipt">
+    Tx scanning, notifications, internal transfer tracking (feeds Jumper Scan and analytics), portfolio and XP.
+  </Card>
+</CardGroup>
